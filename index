@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Limit Test: 3D Chaos Attractor</title>
+    <style>
+        :root {
+            --bg-color: #030305;
+            --text-color: rgba(0, 255, 204, 0.8);
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: var(--bg-color);
+            overflow: hidden;
+            font-family: 'Courier New', Courier, monospace;
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: var(--text-color);
+            pointer-events: none;
+            z-index: 10;
+        }
+        h1 {
+            font-size: 1.2rem;
+            margin: 0 0 10px 0;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            text-shadow: 0 0 10px var(--text-color);
+        }
+        .stats {
+            font-size: 0.9rem;
+            line-height: 1.5;
+        }
+        .hud-line {
+            display: flex;
+            justify-content: space-between;
+            width: 250px;
+            border-bottom: 1px solid rgba(0, 255, 204, 0.2);
+            margin-bottom: 5px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <h1>System Diagnostics</h1>
+        <div class="stats">
+            <div class="hud-line"><span>Entity Count:</span> <span id="pCount">0</span></div>
+            <div class="hud-line"><span>FPS:</span> <span id="fps">0</span></div>
+            <div class="hud-line"><span>Equation:</span> <span>Lorenz System</span></div>
+            <div class="hud-line"><span>Interaction:</span> <span>Mouse Move</span></div>
+        </div>
+    </div>
+
+    <canvas id="chaosCanvas"></canvas>
+
+    <script>
+        /**
+         * 複雑性のアピールポイント:
+         * 1. 微分方程式（ローレンツ方程式）を用いたカオス理論のシミュレーション
+         * 2. 3D空間座標から2Dスクリーン座標へのリアルタイム投影（Projection Matrix）
+         * 3. 画面の残像効果（globalCompositeOperation）を利用した軌跡の描画
+         * 4. 動的なHSLカラーマッピングによる視覚効果
+         */
+
+        const canvas = document.getElementById('chaosCanvas');
+        const ctx = canvas.getContext('2d', { alpha: false });
+        let width, height;
+        
+        // UI Elements
+        const fpsCounter = document.getElementById('fps');
+        const pCountDisplay = document.getElementById('pCount');
+
+        // シミュレーション定数
+        const NUM_PARTICLES = 5000;
+        const DT = 0.005; // タイムステップ
+        
+        // ローレンツ・アトラクタのパラメータ
+        let sigma = 10;
+        let rho = 28;
+        let beta = 8 / 3;
+
+        let particles = [];
+        let angleX = 0;
+        let angleY = 0;
+
+        // パフォーマンス監視用
+        let lastTime = 0;
+        let frames = 0;
+
+        // 初期化処理
+        function init() {
+            resize();
+            window.addEventListener('resize', resize);
+            window.addEventListener('mousemove', handleMouseMove);
+            
+            // パーティクルの生成（初期座標はランダムな微小なブレを持たせる）
+            for (let i = 0; i < NUM_PARTICLES; i++) {
+                particles.push({
+                    x: (Math.random() - 0.5) * 0.1,
+                    y: (Math.random() - 0.5) * 0.1,
+                    z: (Math.random() - 0.5) * 0.1 + 20,
+                    colorOffset: Math.random() * 360
+                });
+            }
+            pCountDisplay.innerText = NUM_PARTICLES.toLocaleString();
+            requestAnimationFrame(animate);
+        }
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            ctx.fillStyle = '#030305';
+            ctx.fillRect(0, 0, width, height);
+        }
+
+        // マウス操作で視点を回転
+        function handleMouseMove(e) {
+            angleY = (e.clientX / width - 0.5) * Math.PI;
+            angleX = (e.clientY / height - 0.5) * Math.PI;
+        }
+
+        // 3Dベクトルの回転関数
+        function rotate3D(x, y, z, ax, ay) {
+            // X軸回転
+            let cosX = Math.cos(ax), sinX = Math.sin(ax);
+            let y1 = y * cosX - z * sinX;
+            let z1 = y * sinX + z * cosX;
+            // Y軸回転
+            let cosY = Math.cos(ay), sinY = Math.sin(ay);
+            let x2 = x * cosY + z1 * sinY;
+            let z2 = -x * sinY + z1 * cosY;
+            return { x: x2, y: y1, z: z2 };
+        }
+
+        // メインアニメーションループ
+        function animate(timestamp) {
+            // 残像効果（少しずつ背景色で塗りつぶす）
+            ctx.fillStyle = 'rgba(3, 3, 5, 0.08)';
+            ctx.fillRect(0, 0, width, height);
+
+            // 加算合成で光るような表現に
+            ctx.globalCompositeOperation = 'lighter';
+
+            const scale = Math.min(width, height) / 60;
+            const centerX = width / 2;
+            const centerY = height / 2;
+
+            for (let i = 0; i < particles.length; i++) {
+                let p = particles[i];
+
+                // ローレンツ方程式に基づく座標の更新（ルンゲ＝クッタ法ではなく高速化のためオイラー法を使用）
+                let dx = sigma * (p.y - p.x);
+                let dy = p.x * (rho - p.z) - p.y;
+                let dz = p.x * p.y - beta * p.z;
+
+                p.x += dx * DT;
+                p.y += dy * DT;
+                p.z += dz * DT;
+
+                // 3D回転行列の適用
+                let rotated = rotate3D(p.x, p.y, p.z - 25, angleX, angleY);
+
+                // 2Dスクリーンへの遠近投影（Perspective Projection）
+                let perspective = 800 / (800 + rotated.z * scale);
+                let screenX = centerX + rotated.x * scale * perspective;
+                let screenY = centerY + rotated.y * scale * perspective;
+
+                // 深さ（Z軸）と速度に基づく色の計算
+                let speed = Math.sqrt(dx*dx + dy*dy + dz*dz);
+                let hue = (p.colorOffset + speed * 2 + frames * 0.5) % 360;
+                let alpha = Math.min(1, Math.max(0.1, perspective * 0.5));
+
+                // パーティクルの描画
+                ctx.fillStyle = `hsla(${hue}, 100%, 60%, ${alpha})`;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, perspective * 1.5, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // 合成モードを元に戻す
+            ctx.globalCompositeOperation = 'source-over';
+
+            // FPS計測
+            frames++;
+            if (timestamp - lastTime >= 1000) {
+                fpsCounter.innerText = frames;
+                frames = 0;
+                lastTime = timestamp;
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        // 起動
+        init();
+    </script>
+</body>
+</html>
